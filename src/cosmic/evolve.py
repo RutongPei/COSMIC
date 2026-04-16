@@ -19,6 +19,8 @@
 """`evolve`
 """
 
+from multiprocessing import pool
+
 from cosmic import _evolvebin
 from . import utils
 from .sample import initialbinarytable
@@ -236,6 +238,7 @@ class Evolve(object):
         idx = kwargs.pop('idx', 0)
         nproc = min(kwargs.pop('nproc', 1), len(initialbinarytable))
         n_per_block = kwargs.pop('n_per_block', -1)
+        progress = kwargs.pop('progress', False)
 
         if bpp_columns is None:
             bpp_columns = BPP_COLUMNS
@@ -498,6 +501,12 @@ class Evolve(object):
         # evolve one system to get zpars
         _, _, _, _, _, zpars = _evolve_single_system(initial_conditions[0], None)
 
+        # helper to collect results with an optional tqdm progress bar
+        def _collect(pool, func, items, total=None):
+            if progress:
+                return list(tqdm.tqdm(pool.imap(func, items), total=total, desc='Evolving', unit='sys'))
+            return list(pool.map(func, items))
+
         # check if a pool was passed
         if pool is None:
             with MultiPool(processes=nproc) as pool:
@@ -511,10 +520,10 @@ class Evolve(object):
                         itr_next = np.min([n_tot, itr_block+n_per_block])
                         initial_conditions_blocked.append(initial_conditions[itr_block:itr_next])
                         itr_block = itr_next
-                    output = list(pool.map(_evolve_multi_system, initial_conditions_blocked))
+                    output = _collect(pool, _evolve_multi_system, initial_conditions_blocked, total=len(initial_conditions_blocked))
                 else:
                     evolve_args = partial(_evolve_single_system, zpars=zpars)
-                    output = list(pool.map(evolve_args, initial_conditions))
+                    output = _collect(pool, evolve_args, initial_conditions, total=len(initial_conditions))
         else:
             # evolve systems
             if n_per_block > 0:
@@ -526,10 +535,12 @@ class Evolve(object):
                     itr_next = np.min([n_tot, itr_block+n_per_block])
                     initial_conditions_blocked.append(initial_conditions[itr_block:itr_next])
                     itr_block = itr_next
-                output = list(pool.map(_evolve_multi_system, initial_conditions_blocked))
+                output = _collect(pool, _evolve_multi_system, initial_conditions_blocked, total=len(initial_conditions_blocked))
+
             else:
                 evolve_args = partial(_evolve_single_system, zpars=zpars)
-                output = list(pool.map(evolve_args, initial_conditions))
+                output = _collect(pool, evolve_args, initial_conditions, total=len(initial_conditions))
+                
 
         output = np.array(output, dtype=object)
         bpp_arrays = np.vstack(output[:, 1])
@@ -863,7 +874,9 @@ def read_tracks_for_METISSE(path_to_tracks,IBT_Z,z_accuracy_limit,is_he):
             logtc_col=fmt_dict_keep['log_tc'],
             he4_col=fmt_dict_keep['he4_mass_frac'],
             c12_col=fmt_dict_keep['c12_mass_frac'],
-            o16_col=fmt_dict_keep['o16_mass_frac']
+            o16_col=fmt_dict_keep['o16_mass_frac'],
+	    binding_energy_col=fmt_dict_keep['binding_energy_colname'],
+        binding_energy_re_col=fmt_dict_keep['binding_energy_re_colname']
         )
 
     # Finally, load in the EEPs!
